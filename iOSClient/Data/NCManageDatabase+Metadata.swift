@@ -424,6 +424,29 @@ extension NCManageDatabase {
             return sliced.map { $0.detachedCopy() }
         } ?? []
     }
+
+    func getNextUploadCandidateAsync(excluding reservedOcIds: Set<String>, isWiFi: Bool) async -> tableMetadata? {
+        let uploadSessions = [
+            NCNetworking.shared.sessionUpload,
+            NCNetworking.shared.sessionUploadBackground,
+            NCNetworking.shared.sessionUploadBackgroundWWan
+        ]
+        let wWanSession = NCNetworking.shared.sessionUploadBackgroundWWan
+
+        return await core.performRealmReadAsync { realm in
+            let results = realm.objects(tableMetadata.self)
+                .filter("status == %d", NCGlobal.shared.metadataStatusWaitUpload)
+                .filter("session IN %@", uploadSessions)
+                .sorted(byKeyPath: "sessionDate", ascending: true)
+
+            for metadata in results {
+                if reservedOcIds.contains(metadata.ocId) { continue }
+                if !isWiFi && metadata.session == wWanSession { continue }
+                return metadata.detachedCopy()
+            }
+            return nil
+        } ?? nil
+    }
 #endif
 
     // MARK: - Realm Write

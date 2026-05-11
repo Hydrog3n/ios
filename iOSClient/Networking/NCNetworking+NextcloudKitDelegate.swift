@@ -14,6 +14,9 @@ extension NCNetworking {
     func networkReachabilityObserver(_ typeReachability: NKTypeReachability) {
         if typeReachability == NKTypeReachability.reachableCellular || typeReachability == NKTypeReachability.reachableEthernetOrWiFi {
             lastReachability = true
+            Task {
+                await NCUploadPipeline.shared.trigger()
+            }
         } else {
             if lastReachability {
                 let windowScenes = UIApplication.shared.connectedScenes
@@ -146,6 +149,8 @@ extension NCNetworking {
                 return
             }
 
+            let localOcId = metadata.ocId
+
             if error == .success {
                 if let ocId {
                     if isInBackground() {
@@ -160,10 +165,14 @@ extension NCNetworking {
                                                                                  ocId: ocId,
                                                                                  date: date,
                                                                                  etag: etag)
+                        await NCUploadPipeline.shared.uploadTaskFinished(ocId: localOcId)
 #endif
                     }
                 } else {
                     await NCManageDatabase.shared.deleteMetadataAsync(predicate: NSPredicate(format: "fileName == %@ AND serverUrl == %@", fileName, serverUrl))
+#if !EXTENSION
+                    await NCUploadPipeline.shared.uploadTaskFinished(ocId: localOcId)
+#endif
                 }
             } else {
                 await uploadError(withMetadata: metadata, error: error)

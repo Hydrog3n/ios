@@ -223,7 +223,7 @@ class NCDocumentPickerViewController: NSObject, UIDocumentPickerDelegate {
                             metadatas[index].serverUrlFileName = utilityFileSystem.createServerUrl(serverUrl: metadatas[index].serverUrl, fileName: newFileName)
 
                             await self.database.addMetadatasAsync(metadatas)
-
+                            await NCUploadPipeline.shared.trigger()
                             return
                         } else {
                             let message = "\(fileNameError.errorDescription) \(NSLocalizedString("_please_rename_file_", comment: ""))"
@@ -238,6 +238,7 @@ class NCDocumentPickerViewController: NSObject, UIDocumentPickerDelegate {
                 }
 
                 await self.database.addMetadatasAsync(metadatas)
+                await NCUploadPipeline.shared.trigger()
 
                 if !metadatasInConflict.isEmpty {
                     if let conflict = UIStoryboard(name: "NCCreateFormUploadConflict", bundle: nil).instantiateInitialViewController() as? NCCreateFormUploadConflict {

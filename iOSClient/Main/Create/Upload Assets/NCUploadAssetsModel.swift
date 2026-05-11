@@ -178,6 +178,7 @@ class NCUploadAssetsModel: ObservableObject, NCCreateFormUploadConflictDelegate 
             if !self.dismissView {
                 self.database.addMetadatas(metadatas)
                 self.dismissView = true
+                Task { await NCUploadPipeline.shared.trigger() }
             }
         }
 

@@ -235,6 +235,7 @@ extension NCNetworking {
                        date: Date?) async {
         nkLog(success: "Uploaded file: " + metadata.serverUrlFileName)
 
+        let originalOcId = metadata.ocId
         metadata.uploadDate = (date as? NSDate) ?? NSDate()
         metadata.etag = etag ?? ""
         metadata.ocId = ocId
@@ -278,6 +279,11 @@ extension NCNetworking {
                                     destination: nil,
                                     error: .success)
         }
+
+#if !EXTENSION
+        // Notify pipeline using original local ocId — server ocId is different
+        await NCUploadPipeline.shared.uploadTaskFinished(ocId: originalOcId)
+#endif
     }
 
     // MARK: - UPLOAD ERROR
@@ -289,6 +295,10 @@ extension NCNetworking {
 
         if error.errorCode == NSURLErrorCancelled || error.errorCode == self.global.errorRequestExplicityCancelled {
             await uploadCancelFile(metadata: metadata)
+#if !EXTENSION
+            await NCUploadPipeline.shared.uploadTaskFinished(ocId: metadata.ocId)
+#endif
+            return
         } else if (error.errorCode == self.global.errorBadRequest || error.errorCode == self.global.errorUnsupportedMediaType) && error.errorDescription.localizedCaseInsensitiveContains("virus") {
             await uploadCancelFile(metadata: metadata)
             #if !EXTENSION
@@ -342,6 +352,11 @@ extension NCNetworking {
                                                                  error: self.global.diagnosticProblemsUploadServerError)
             }
         }
+
+#if !EXTENSION
+        // Notify pipeline that upload slot is free regardless of error type
+        await NCUploadPipeline.shared.uploadTaskFinished(ocId: metadata.ocId)
+#endif
     }
 
     // MARK: -

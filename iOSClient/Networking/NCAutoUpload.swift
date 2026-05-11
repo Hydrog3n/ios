@@ -176,6 +176,7 @@ class NCAutoUpload: NSObject {
                     session: session)
                 await self.database.addMetadatasAsync(metadatasFolder + metadatas)
             }
+            await NCUploadPipeline.shared.trigger()
         }
 
         return metadatas.count

@@ -63,6 +63,7 @@ actor NCNetworkingProcess {
 
             Task {
                 await self.handleTimerTick()
+                await NCUploadPipeline.shared.trigger()
             }
         }
 
@@ -84,6 +85,7 @@ actor NCNetworkingProcess {
 
             Task {
                 await self.startTimer(interval: self.maxInterval)
+                await NCUploadPipeline.shared.trigger()
             }
         }
     }
@@ -378,102 +380,54 @@ actor NCNetworkingProcess {
                                                                   status: global.metadataStatusWaitUpload)
         }
 
-        // UPLOAD
-        //
-        let metadatasWaitUpload = Array(metadatas
+        // Regular photo upload dispatch is now handled by NCUploadPipeline (phase 1).
+        // E2EE and chunk uploads remain here until phase 2.
+        let metadatasE2EEOrChunk = Array(metadatas
             .filter {
                 sessionForUpload.contains($0.session) &&
-                $0.status == NCGlobal.shared.metadataStatusWaitUpload
+                $0.status == NCGlobal.shared.metadataStatusWaitUpload &&
+                ($0.isDirectoryE2EE || $0.chunk > 0)
             }
-            .sorted { // Earlier dates first; nils go to the end
-                ($0.sessionDate ?? .distantFuture) < ($1.sessionDate ?? .distantFuture)
-            }
+            .sorted { ($0.sessionDate ?? .distantFuture) < ($1.sessionDate ?? .distantFuture) }
             .prefix(availableProcess))
 
-        for metadata in metadatasWaitUpload {
+        for metadata in metadatasE2EEOrChunk {
             guard availableProcess > 0, timer != nil else { return }
-            // WiFi check
-            if !isWiFi && metadata.session == networking.sessionUploadBackgroundWWan {
-                continue
-            }
-            // extract image/video
+            if !isWiFi && metadata.session == networking.sessionUploadBackgroundWWan { continue }
+
+            // extract image/video (preserving original pre-upload extraction behaviour)
             let extractMetadatas = await NCCameraRoll().extractCameraRoll(from: metadata)
             guard timer != nil else { return }
-            // no extract photo
             if extractMetadatas.isEmpty {
                 await database.deleteMetadataAsync(id: metadata.ocId)
             }
-            // upload file(s)
+
             for metadata in extractMetadatas {
-                guard timer != nil,
-                      !isAppInBackground else {
-                    return
-                }
+                guard timer != nil, !isAppInBackground else { return }
 
-                // IS TRANSFER SUCCESS
-                //
-                if await NCNetworking.shared.metadataTranfersSuccess.exists(serverUrlFileName: metadata.serverUrlFileName) {
-                    // File exists
-                    continue
-                }
-
-                // AUTO-UPLOAD: CHECK FILE EXISTS
-                //
-                if metadata.sessionSelector == global.selectorUploadAutoUpload {
-                    let existsResult = await networking.fileExists(serverUrlFileName: metadata.serverUrlFileName, account: metadata.account)
-                    if existsResult == .success {
-                        // File exists → delete from local metadata and skip
-                        await NCManageDatabase.shared.deleteMetadataAsync(id: metadata.ocId)
-                        continue
-                    } else if existsResult.errorCode == 404 {
-                        // 404 Not Found → file does not exist
-                        // Proceed
-                    } else {
-                        // Any other error (423 locked, 401 auth, 403 forbidden, 5xx, etc.)
-                        continue
-                    }
-                }
-
-                // UPLOAD E2EE
-                //
                 if metadata.isDirectoryE2EE,
                    let windowScene = await SceneManager.shared.getWindow(sceneIdentifier: metadata.sceneIdentifier)?.windowScene {
                     let controller = await getController(account: metadata.account, sceneIdentifier: metadata.sceneIdentifier)
-                    let payload = LucidBannerPayload(blocksTouches: true,
-                                                     draggable: false)
+                    let payload = LucidBannerPayload(blocksTouches: true, draggable: false)
                     if banner == nil {
                         (banner, token) = await showUploadBanner(windowScene: windowScene,
                                                                  payload: payload,
                                                                  allowMinimizeOnTap: false,
                                                                  onButtonTap: {
-                            Task {
-                                await self.cancelCurrentUpload()
-                            }
+                            Task { await self.cancelCurrentUpload() }
                         })
                     }
-
                     await NCNetworkingE2EEUpload().upload(metadata: metadata,
                                                           controller: controller,
                                                           banner: banner,
                                                           stageBanner: .button,
                                                           tokenBanner: token) { uploadRequest in
-                        Task {@MainActor in
-                            self.currentUploadRequest = uploadRequest
-                        }
+                        Task { @MainActor in self.currentUploadRequest = uploadRequest }
                     } currentUploadTask: { task in
-                        Task {@MainActor in
-                            self.currentUploadTask = task
-                        }
+                        Task { @MainActor in self.currentUploadTask = task }
                     }
-
-                // UPLOAD CHUNK
-                //
                 } else if metadata.chunk > 0 {
                     await uploadChunk(metadata: metadata)
-                // UPLOAD IN BACKGROUND
-                //
-                } else {
-                    await networking.uploadFileInBackground(metadata: metadata)
                 }
 
                 availableProcess -= 1
